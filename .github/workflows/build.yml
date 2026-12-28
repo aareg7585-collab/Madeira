@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: ipa-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -28,7 +28,7 @@ env:
 
 jobs:
   plan:
-    runs-on: xcode-27
+    runs-on: macos-latest
     outputs:
       ipa: ${{ steps.key.outputs.ipa }}
       reuse: ${{ steps.ipa.outputs.cache-hit }}
@@ -73,7 +73,7 @@ jobs:
   reuse:
     needs: plan
     if: needs.plan.outputs.reuse == 'true'
-    runs-on: xcode-27
+    runs-on: macos-latest
     env:
       MADEIRA_PLANNED_SDK: ${{ needs.plan.outputs.sdk }}
       MADEIRA_RUNTIME_SDK: ${{ needs.plan.outputs.sdk }}
@@ -102,7 +102,7 @@ jobs:
   llvm:
     needs: plan
     if: needs.plan.outputs.reuse != 'true'
-    runs-on: xcode-27
+    runs-on: macos-latest
     env:
       MADEIRA_PLANNED_SDK: ${{ needs.plan.outputs.sdk }}
     timeout-minutes: 360
@@ -142,7 +142,7 @@ jobs:
   fex:
     needs: plan
     if: needs.plan.outputs.reuse != 'true'
-    runs-on: xcode-27
+    runs-on: macos-latest
     env:
       MADEIRA_PLANNED_SDK: ${{ needs.plan.outputs.sdk }}
     timeout-minutes: 360
@@ -182,7 +182,7 @@ jobs:
   i386:
     needs: plan
     if: needs.plan.outputs.reuse != 'true'
-    runs-on: xcode-27
+    runs-on: macos-latest
     env:
       MADEIRA_PLANNED_SDK: ${{ needs.plan.outputs.sdk }}
     timeout-minutes: 360
@@ -232,7 +232,7 @@ jobs:
   runtime:
     needs: [plan, llvm]
     if: needs.plan.outputs.reuse != 'true'
-    runs-on: xcode-27
+    runs-on: macos-latest
     timeout-minutes: 360
     strategy:
       fail-fast: false
@@ -277,7 +277,7 @@ jobs:
   app:
     needs: [plan, llvm, fex, i386, runtime]
     if: needs.plan.outputs.reuse != 'true'
-    runs-on: xcode-27
+    runs-on: macos-latest
     env:
       MADEIRA_PLANNED_SDK: ${{ needs.plan.outputs.sdk }}
       MADEIRA_PLANNED_IPA: ${{ needs.plan.outputs.ipaenv }}
@@ -431,3 +431,26 @@ jobs:
           if-no-files-found: error
           overwrite: true
           compression-level: 0
+      - name: Generate SHA-256 and publish GitHub Release
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp dist/Madeira.ipa dist/Madeira-0.3.30-ios12pro.ipa
+          (cd dist && shasum -a 256 Madeira-0.3.30-ios12pro.ipa > Madeira-0.3.30-ios12pro.ipa.sha256)
+          cat dist/Madeira-0.3.30-ios12pro.ipa.sha256
+          TAG="v0.3.30-ios12pro"
+          NOTES="Unsigned Madeira IPA built from source on GitHub Actions (\`macos-latest\`) for iPhone 12 Pro (A14 Bionic, 6 GB RAM) testing.
+
+          - No copyrighted game assets or signing secrets are included.
+          - Requires JIT via StikDebug (with Always Run Scripts enabled) on iOS 18+ / A14.
+          - For 6 GB RAM and free Apple ID 3-app limit: recommended LiveContainer + GetMoreRam (Increased Memory Limit) + StikDebug.
+          - Note: CI build verification only — actual on-device gameplay for GOG 2010 Metro 2033 must be tested on iPhone 12 Pro."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/Madeira-0.3.30-ios12pro.ipa dist/Madeira-0.3.30-ios12pro.ipa.sha256 --clobber
+          else
+            gh release create "$TAG" dist/Madeira-0.3.30-ios12pro.ipa dist/Madeira-0.3.30-ios12pro.ipa.sha256 \
+              --title "Madeira 0.3.30 (Unsigned IPA — iPhone 12 Pro)" \
+              --notes "$NOTES"
+          fi
+

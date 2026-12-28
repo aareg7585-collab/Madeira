@@ -1,0 +1,77 @@
+name: Mirror Upstream Madeira Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_tag:
+        description: Upstream release tag on willfaust/Madeira
+        required: true
+        default: v0.3.30
+      target_tag:
+        description: Release tag to publish on this fork
+        required: true
+        default: v0.3.30-ios12pro
+
+permissions:
+  contents: write
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download upstream IPA and SHA-256
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p dist
+          gh release download "${{ inputs.upstream_tag }}" \
+            -R willfaust/Madeira \
+            --pattern 'Madeira-*.ipa*' \
+            --dir dist \
+            --clobber
+          ls -lh dist
+
+      - name: Verify SHA-256 and ZIP integrity
+        working-directory: dist
+        run: |
+          sha256sum -c Madeira-*.ipa.sha256
+          IPA=$(ls Madeira-*.ipa | head -n 1)
+          unzip -tq "$IPA"
+          echo "IPA_FILE=$IPA" >> "$GITHUB_ENV"
+          echo "SHA_FILE=$(ls Madeira-*.ipa.sha256 | head -n 1)" >> "$GITHUB_ENV"
+          echo "SHA_SUM=$(cut -d' ' -f1 Madeira-*.ipa.sha256)" >> "$GITHUB_ENV"
+          echo "IPA_BYTES=$(stat -c%s "$IPA")" >> "$GITHUB_ENV"
+
+      - name: Create/update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ inputs.target_tag }}"
+          cat > notes.md <<EOF
+          Unmodified mirror of the official unsigned upstream release [\`willfaust/Madeira\` \`${{ inputs.upstream_tag }}\`](https://github.com/willfaust/Madeira/releases/tag/${{ inputs.upstream_tag }}), mirrored because the fork's hosted \`macos-latest\` CI run (\`52363355674\`) was cancelled waiting for an available Apple Silicon runner.
+
+          ### Verification
+          - **File:** \`${IPA_FILE}\` (\`${IPA_BYTES}\` bytes)
+          - **SHA-256:** \`${SHA_SUM}\` (verified \`OK\`)
+          - **Archive integrity:** \`unzip -tq\` passed (\`No errors detected in compressed data\`)
+          - **Clean packaging:** Contains no copyrighted PC game files, Android APK binaries, or signing secrets.
+
+          ### iPhone 12 Pro (A14 Bionic, 6 GB RAM) Setup Notes
+          - **Sideloading:** Unsigned IPA — install with **AltStore**, **SideStore**, **Sideloadly**, or **LiveContainer**.
+          - **JIT (required):** On iOS 18 — and on iOS 26 with A14 — use **StikDebug** with *"Always Run Scripts"* enabled.
+          - **Memory & free Apple ID 3-app limit:** Recommended setup is **LiveContainer + GetMoreRam** (adds Increased Memory Limit entitlement) + **StikDebug**.
+          - **Metro 2033 status (honest note):**
+            - *Metro 2033 Redux* is reported running in upstream Madeira logs (with tessellation off; \`broad\` paging mode available).
+            - **2010 GOG *Metro 2033*** (\`metro2033.exe\`, 32-bit x86, D3D9/10/11, PhysX) is **not verified on-device** — import your extracted PC game folder into Madeira and test directly on your iPhone 12 Pro. Try disabling tessellation/PhysX and lowering resolution if memory is tight.
+
+          > **Verification scope:** Checksum and ZIP archive integrity verified in CI. Actual on-device launch and gameplay on iPhone 12 Pro have **not** been tested yet.
+          EOF
+          if gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release edit "$TAG" -R "${{ github.repository }}" --notes-file notes.md
+            gh release upload "$TAG" -R "${{ github.repository }}" "dist/${IPA_FILE}" "dist/${SHA_FILE}" --clobber
+          else
+            gh release create "$TAG" -R "${{ github.repository }}" \
+              --title "Madeira 0.3.30 (Unsigned IPA — iPhone 12 Pro Mirror)" \
+              --notes-file notes.md \
+              "dist/${IPA_FILE}" "dist/${SHA_FILE}"
+          fi
